@@ -29,6 +29,10 @@ The [example](examples/cook_corridor.rs) cooks a seeded gravel corridor on a slo
 
 Foreplay supplies scene commands, rendering and tire integration. Game hosts can use the mesh and height queries directly and provide their own downstream water receiver.
 
+## Fernbank showcase
+
+The [Fernbank Causeway Tour](fixtures/fernbank-tour/README.md) puts a four-lane freeway, coastal highway, country road, logging road and BMX trail on the same island. Cook the surveyed reaches into a grouped OBJ and inspect how the profiles follow the terrain. The [paved proving route](fixtures/fernbank-paved/README.md) includes the bridge support, wheel traces, Alpine ford control and Neptune ledger.
+
 ## Paved roads
 
 The [paved-road plan](docs/paved-road-plan.md) starts with a coastal two-lane road and its bridge approach, then adds a town street and a divided highway with a freeway ramp. It carries the lessons from Timber Camp into crowned and banked pavement, repaired asphalt and concrete, raised lane reflectors, shoulder rumble strips, curb drainage and verges. Potholes, speed humps and retained water have distinct roles in the design and get their own wheel-contact and visual checks.
