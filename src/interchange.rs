@@ -14,6 +14,9 @@ use crate::road_family::{Paint, RoadFamily};
 const MAIN_END: f32 = 650.0;
 const CONNECTOR_END: f32 = 200.0;
 const RAMP_SEAM: f32 = 268.0;
+const EXIT_GORE_LENGTH: f32 = 28.0;
+const EXIT_GORE_HALF: f32 = 0.62;
+const EDGE_PAINT_INSET: f32 = 0.07;
 const TAPER_EDGE: f32 = 462.0;
 const TAPER_FULL: f32 = 308.0;
 const COLLECTOR_HALF: f32 = 5.6;
@@ -318,6 +321,13 @@ impl Layout {
         (self.ramp_inner(progress) - self.lane_edge()).clamp(0.0, self.shoulder)
     }
 
+    fn exit_gore_half(u: f32) -> f32 {
+        let split = u + RAMP_SEAM;
+        let open = smoother((split + EXIT_GORE_LENGTH) / EXIT_GORE_LENGTH);
+        let close = smoother(split / 15.0);
+        EDGE_PAINT_INSET + (EXIT_GORE_HALF - EDGE_PAINT_INSET) * open * (1.0 - close)
+    }
+
     fn main_surface(self, travel: Travel) -> InterchangeSurface {
         let mut surface = surface(travel.main());
         for (start, end, has_aux) in [
@@ -388,12 +398,18 @@ impl Layout {
                 None,
                 |u| {
                     let aux = if has_aux { self.aux(u) } else { 0.0 };
-                    (self.lane_edge() + aux - 0.07, 0.13)
+                    let inset = if has_aux {
+                        EDGE_PAINT_INSET
+                    } else {
+                        Self::exit_gore_half(u)
+                    };
+                    (self.lane_edge() + aux - inset, 0.13)
                 },
                 pave,
             );
         }
-        for (from, to) in [(-TAPER_EDGE, -RAMP_SEAM), (RAMP_SEAM, TAPER_EDGE)] {
+        let gore_start = -RAMP_SEAM - EXIT_GORE_LENGTH;
+        for (from, to) in [(-TAPER_EDGE, gore_start), (RAMP_SEAM, TAPER_EDGE)] {
             line(
                 &mut surface,
                 Paint::White,
@@ -409,6 +425,48 @@ impl Layout {
                 pave,
             );
         }
+        for side in [-1.0, 1.0] {
+            line(
+                &mut surface,
+                Paint::White,
+                gore_start,
+                -RAMP_SEAM,
+                None,
+                |u| (self.lane_edge() + side * Self::exit_gore_half(u), 0.13),
+                pave,
+            );
+        }
+        let mut chevrons = InterchangeMarking {
+            paint: Paint::White,
+            vertices: Vec::new(),
+            indices: Vec::new(),
+        };
+        let center = self.lane_edge();
+        for from_split in [18.0, 13.0, 8.0, 3.0] {
+            let u = -RAMP_SEAM - from_split;
+            let arm = Self::exit_gore_half(u - 0.7) - 0.09;
+            let first = chevrons.vertices.len();
+            for (du, dq) in [
+                (0.7, 0.0),
+                (-0.7, -arm),
+                (-0.43, -arm),
+                (0.97, 0.0),
+                (-0.43, arm),
+                (-0.7, arm),
+            ] {
+                chevrons
+                    .vertices
+                    .push(pave(u + du, center + dq) + Vec3::Y * 0.008);
+            }
+            for face in [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]] {
+                triangle(
+                    &chevrons.vertices,
+                    &mut chevrons.indices,
+                    face.map(|i| first + i),
+                );
+            }
+        }
+        surface.markings.push(chevrons);
         surface
     }
 
@@ -447,14 +505,23 @@ impl Layout {
             );
             join_row(&mut surface, &mut prior, index);
         }
-        for offset in [0.07, self.width - 0.07] {
+        for inner in [true, false] {
             line(
                 &mut surface,
                 Paint::White,
                 start,
                 end,
                 None,
-                |u| (self.ramp_inner(self.ramp_t(u)) + offset, 0.13),
+                |u| {
+                    let inset = if inner && exit {
+                        Self::exit_gore_half(u)
+                    } else if inner {
+                        EDGE_PAINT_INSET
+                    } else {
+                        self.width - EDGE_PAINT_INSET
+                    };
+                    (self.ramp_inner(self.ramp_t(u)) + inset, 0.13)
+                },
                 pave,
             );
         }
@@ -483,16 +550,23 @@ impl Layout {
             |_| (0.0, 0.13),
             pave,
         );
+        let mouth_half = self.width * 0.5 + 0.55;
         for offset in [-3.5, 3.5] {
-            line(
-                &mut surface,
-                Paint::White,
-                -CONNECTOR_END,
-                CONNECTOR_END,
-                None,
-                |_| (offset, 0.13),
-                pave,
-            );
+            for (start, end) in [
+                (-CONNECTOR_END, -RAMP_PORTAL - mouth_half),
+                (-RAMP_PORTAL + mouth_half, RAMP_PORTAL - mouth_half),
+                (RAMP_PORTAL + mouth_half, CONNECTOR_END),
+            ] {
+                line(
+                    &mut surface,
+                    Paint::White,
+                    start,
+                    end,
+                    None,
+                    |_| (offset, 0.13),
+                    pave,
+                );
+            }
         }
         surface
     }
@@ -937,6 +1011,66 @@ mod tests {
                     .unwrap();
                 assert_eq!(sample.id, point.support);
                 assert!(sample.position_m.distance(point.position_m) < 0.00001);
+            }
+        }
+    }
+
+    #[test]
+    fn exit_chevrons_sit_on_asphalt_and_collector_paint_leaves_four_open_mouths() {
+        for family in [RoadFamily::DividedHighway, RoadFamily::Freeway] {
+            let road = cook(family, Vec3::ZERO, 0.0);
+            let collector = road
+                .surfaces
+                .iter()
+                .find(|s| s.id == SupportId::Overpass)
+                .unwrap();
+            let (lanes, width, shoulder, median) = family.interchange_dimensions().unwrap();
+            let middle = median * 0.5 + shoulder + f32::from(lanes) * width;
+            let mouth_half = width * 0.5 + 0.55;
+            assert_eq!(
+                collector
+                    .markings
+                    .iter()
+                    .filter(|m| m.paint == Paint::White)
+                    .count(),
+                6
+            );
+            for stripe in collector
+                .markings
+                .iter()
+                .filter(|m| m.paint == Paint::White)
+            {
+                let mut z_min = f32::INFINITY;
+                let mut z_max = f32::NEG_INFINITY;
+                for p in &stripe.vertices {
+                    assert!((p.x.abs() - 3.5).abs() < 0.07);
+                    z_min = z_min.min(p.z);
+                    z_max = z_max.max(p.z);
+                }
+                for mouth in [-RAMP_PORTAL, RAMP_PORTAL] {
+                    assert!(
+                        z_max <= mouth - mouth_half + 0.0001
+                            || z_min >= mouth + mouth_half - 0.0001
+                    );
+                }
+            }
+            for (sign, owner) in [(1.0, SupportId::Eastbound), (-1.0, SupportId::Westbound)] {
+                let main = road.surfaces.iter().find(|s| s.id == owner).unwrap();
+                let arrows = main.markings.last().unwrap();
+                assert_eq!(arrows.paint, Paint::White);
+                assert_eq!(arrows.indices.len(), 48);
+                for face in arrows.indices.chunks_exact(3) {
+                    let [a, b, c] =
+                        [face[0], face[1], face[2]].map(|i| arrows.vertices[i as usize]);
+                    let point = (a + b + c) / 3.0;
+                    let u = point.x * sign;
+                    let q = -point.z * sign;
+                    assert!((-RAMP_SEAM - EXIT_GORE_LENGTH..-RAMP_SEAM).contains(&u));
+                    assert!((q - middle).abs() < Layout::exit_gore_half(u) - 0.065);
+                    let support = road.sample_below(point.xz(), point.y).unwrap();
+                    assert_eq!(support.id, owner);
+                    assert!((point.y - support.position_m.y - 0.008).abs() < 0.001);
+                }
             }
         }
     }
