@@ -173,9 +173,9 @@
     "fernbank.coast.east-approach"
   ],
   "terrain_weathering": {
-    "changed_samples": 10025,
+    "changed_samples": 9163,
     "dry_wheel_trace_preserved": true,
-    "max_delta_m": 0.5828518867492676,
+    "max_delta_m": 0.5725898742675781,
     "source_pitch_m": 1.5
   },
   "wet": {

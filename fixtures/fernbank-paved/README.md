@@ -18,8 +18,10 @@ Approach and deck ownership switches on pinned rows. The bridge deck does
 not replace the river bed or the water query below. The dry trace reproduced
 byte for byte with an independent cook. The sampled shoal returned 340
 contacts with its own support ID. An additional native cook applied the
-recoverable hillside recipe and current coastal Flora. It changed 10,025
-terrain samples by up to 0.583 m and preserved the full dry wheel trace.
+recoverable hillside recipe and current coastal Flora. It changed 9,163
+terrain samples by up to 0.573 m and preserved the full dry wheel trace. The
+saved recipe also reopened in the native island with the full road and
+water protection check enabled.
 
 [Reloadable coastal weathering recipe](coastal-weathering.fscn) ·
 [Measured height changes](coastal-height-delta.png)
