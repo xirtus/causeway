@@ -85,6 +85,60 @@ impl RoadCorridorStyle {
         wheel_offset_m: 0.85,
     };
 
+    /// Tire-scale relief in metres. Surface grain below the mesh pitch stays in the material.
+    ///
+    /// Asphalt wears in isolated settled patches. Concrete carries transverse panel joints.
+    /// Cobble represents the rounded tops and staggered beds of the larger setts.
+    #[must_use]
+    pub fn paved_relief_m(
+        self,
+        station_m: f32,
+        offset_m: f32,
+        half_width_m: f32,
+        seed: u32,
+    ) -> f32 {
+        if half_width_m <= 0.0 || offset_m.abs() >= half_width_m {
+            return 0.0;
+        }
+        let edge = smooth(0.0, 0.35, half_width_m - offset_m.abs());
+        let phase = (seed % 1021) as f32 * 0.016;
+        let relief = match self.material {
+            RoadMaterial::Asphalt => {
+                let s = station_m + phase;
+                let bay = (s / 14.0).floor();
+                let local = s.rem_euclid(14.0);
+                let side = (bay * 2.41 + phase).sin() * 0.50 * half_width_m;
+                let across = (offset_m - side) / (0.37 + half_width_m * 0.19);
+                let along = (local - 6.8) / (1.6 + 0.32 * (bay + phase).cos());
+                let footprint = (1.0 - across * across - along * along).max(0.0);
+                -0.031 * footprint.powi(3)
+            }
+            RoadMaterial::CrackedConcrete => {
+                let s = station_m + phase + 0.038 * offset_m;
+                let span = 4.65;
+                let progress = s.rem_euclid(span);
+                let joint_dist = progress.min(span - progress);
+                let joint = 1.0 - smooth(0.026, 0.17, joint_dist);
+                let raised_panel = (std::f32::consts::PI * progress / span).sin().powi(2);
+                raised_panel * 0.010 - joint * 0.016
+            }
+            RoadMaterial::Cobblestone => {
+                let s = station_m + phase + offset_m * 0.20;
+                let row = (s / 0.245).floor();
+                let cross = (offset_m + row.rem_euclid(2.0) * 0.119).rem_euclid(0.238);
+                let along = s.rem_euclid(0.245);
+                let sett_x = (cross / 0.119 - 1.0).abs();
+                let sett_y = (along / 0.1225 - 1.0).abs();
+                let rounded =
+                    (1.0 - smooth(0.15, 0.98, sett_x)) * (1.0 - smooth(0.15, 0.98, sett_y));
+                let bedding = 0.0025 * (station_m * 0.76 + offset_m * 1.23 + phase).sin();
+                rounded * 0.017 - 0.007 + bedding
+            }
+            RoadMaterial::Dirt | RoadMaterial::Gravel => 0.0,
+        };
+        relief * edge
+    }
+
     /// Changes the supporting height inside the cut-and-fill envelope.
     /// `edge_m` includes the local width of a turnout, when one is present.
     pub fn cross_section(self, chainage_m: f32, offset_m: f32, edge_m: f32) -> RoadSection {
@@ -178,6 +232,33 @@ mod tests {
         assert!(sample(4.4).relief_m < -0.38);
         assert_eq!(sample(12.0).cut_fill_weight, 0.0);
         assert_eq!(sample(12.0).relief_m, 0.0);
+    }
+
+    #[test]
+    fn paved_materials_resolve_distinct_tire_scale_relief_and_fade_at_the_edge() {
+        let asphalt = RoadCorridorStyle::ASPHALT_ROAD;
+        let concrete = RoadCorridorStyle::WEATHERED_CONCRETE;
+        let cobble = RoadCorridorStyle::COBBLE_LANE;
+        let width = 3.50;
+        assert_eq!(asphalt.paved_relief_m(0.0, 0.0, width, 0), 0.0);
+        assert!((asphalt.paved_relief_m(6.8, 0.0, width, 0) + 0.031).abs() < 1e-7);
+        assert!(concrete.paved_relief_m(4.65, 0.0, width, 0) < -0.015);
+        assert!(concrete.paved_relief_m(2.325, 0.0, width, 0) > 0.009);
+        assert!(cobble.paved_relief_m(0.1225, 0.119, width, 0) > 0.009);
+        assert!(cobble.paved_relief_m(0.1225, 0.0, width, 0) < -0.005);
+        for style in [asphalt, concrete, cobble] {
+            assert_eq!(style.paved_relief_m(6.8, width, width, 0), 0.0);
+            for station in 0..500 {
+                let s = station as f32 * 0.02;
+                let left = style.paved_relief_m(s, 0.3, width, 761);
+                let right = style.paved_relief_m(s + 0.001, 0.3, width, 761);
+                assert!((left - right).abs() < 0.00055);
+            }
+        }
+        assert_eq!(
+            RoadCorridorStyle::LOGGING_ROAD.paved_relief_m(6.8, 0.0, width, 0),
+            0.0
+        );
     }
 
     #[test]
