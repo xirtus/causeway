@@ -175,36 +175,122 @@ impl RoadSurfaceState {
                 }
             }
         }
-        samples.sort_unstable_by_key(|sample| sample.cell);
-        if samples.windows(2).any(|pair| pair[0].cell == pair[1].cell) {
-            return Err(RoadStateError::InvalidSupport);
-        }
-        let mut state = Self {
+        Self {
             version: SOURCE_VERSION,
             support_fingerprint: fingerprint(network),
             origin_xz_m: origin.to_array(),
             pitch_m,
             samples,
             outlets: Vec::new(),
+        }
+        .bind_outlets(outlets)
+    }
+
+    /// Bind runoff to the exact support of an explicitly bounded surface layer.
+    /// A missing sample is outside the catchment, even if another layer is underneath.
+    pub fn from_support_grid(
+        origin: Vec2,
+        dimensions: [u32; 2],
+        pitch_m: f32,
+        material: RoadMaterial,
+        outlets: &[RoadDrainOutlet],
+        mut support: impl FnMut(Vec2) -> Option<f32>,
+    ) -> Result<Self, RoadStateError> {
+        let [width, height] = dimensions;
+        if !origin.is_finite() || !(0.05..=10.0).contains(&pitch_m) || width == 0 || height == 0 {
+            return Err(RoadStateError::InvalidSupport);
+        }
+        if u64::from(width) * u64::from(height) > MAX_SAMPLES as u64 {
+            return Err(RoadStateError::Budget);
+        }
+        let end_xz = origin + Vec2::new(width as f32, height as f32) * pitch_m;
+        if !end_xz.is_finite()
+            || (origin + Vec2::splat(pitch_m)).cmple(origin).any()
+            || (end_xz - Vec2::splat(pitch_m)).cmpge(end_xz).any()
+        {
+            return Err(RoadStateError::InvalidSupport);
+        }
+        let mut samples = Vec::new();
+        let mut hash = 0xcbf29ce484222325_u64;
+        let mut add = |bits: u32| {
+            hash = (hash ^ u64::from(bits)).wrapping_mul(0x100000001b3);
         };
+        for value in [
+            origin.x.to_bits(),
+            origin.y.to_bits(),
+            width,
+            height,
+            pitch_m.to_bits(),
+            material as u32,
+        ] {
+            add(value);
+        }
+        for z in 0..height {
+            for x in 0..width {
+                let position = origin + (Vec2::new(x as f32, z as f32) + 0.5) * pitch_m;
+                let Some(y) = support(position) else { continue };
+                if !y.is_finite() || !position.is_finite() {
+                    return Err(RoadStateError::InvalidSupport);
+                }
+                add(x);
+                add(z);
+                add(y.to_bits());
+                samples.push(RoadStateSample {
+                    cell: [x as i32, z as i32],
+                    position_xz_m: position.to_array(),
+                    support_y_m: y,
+                    material,
+                    water_m3: 0.0,
+                    rut_m: 0.0,
+                    compaction: 0.0,
+                    sediment_m3: 0.0,
+                });
+            }
+        }
+        Self {
+            version: SOURCE_VERSION,
+            support_fingerprint: hash,
+            origin_xz_m: origin.to_array(),
+            pitch_m,
+            samples,
+            outlets: Vec::new(),
+        }
+        .bind_outlets(outlets)
+    }
+
+    fn bind_outlets(mut self, outlets: &[RoadDrainOutlet]) -> Result<Self, RoadStateError> {
+        self.samples.sort_unstable_by_key(|sample| sample.cell);
+        if self.samples.is_empty()
+            || self
+                .samples
+                .windows(2)
+                .any(|pair| pair[0].cell == pair[1].cell)
+        {
+            return Err(RoadStateError::InvalidSupport);
+        }
         let mut used = BTreeSet::new();
         for &outlet in outlets {
-            let Some(inlet) = state.at_position(outlet.inlet_xz_m) else {
+            let Some(inlet) = self.at_position(outlet.inlet_xz_m) else {
                 return Err(RoadStateError::InvalidOutlet);
             };
             if outlet.receiver_xyz_m.iter().any(|v| !v.is_finite())
-                || outlet.receiver_xyz_m[1] >= state.samples[inlet].support_y_m
-                || !used.insert(state.samples[inlet].cell)
+                || outlet.receiver_xyz_m[1] >= self.samples[inlet].support_y_m
+                || !used.insert(self.samples[inlet].cell)
             {
                 return Err(RoadStateError::InvalidOutlet);
             }
-            state.outlets.push(RoadOutletState {
+            self.outlets.push(RoadOutletState {
                 outlet,
-                inlet: state.samples[inlet].cell,
+                inlet: self.samples[inlet].cell,
                 queued_m3: 0.0,
             });
         }
-        Ok(state)
+        Ok(self)
+    }
+
+    pub fn water_depth_at(&self, position: Vec2) -> Option<f32> {
+        let index = self.at_position(position.to_array())?;
+        Some((self.samples[index].water_m3 / self.cell_area_m2()) as f32)
     }
 
     pub fn samples(&self) -> &[RoadStateSample] {
@@ -249,10 +335,19 @@ impl RoadSurfaceState {
         {
             return Err(RoadStateError::InvalidCheckpoint);
         }
-        let decals: Vec<_> = self.outlets.iter().map(|outlet| outlet.outlet).collect();
-        let expected = Self::from_network(network, &decals)?;
+        let outlets: Vec<_> = self.outlets.iter().map(|outlet| outlet.outlet).collect();
+        let expected = Self::from_network(network, &outlets)?;
+        self.validate_against_support(&expected)
+    }
+
+    /// Validate a portable checkpoint against a newly cooked state template,
+    /// including its explicit layer footprint and downstream outlet ownership.
+    pub fn validate_against_support(&self, expected: &Self) -> Result<(), RoadStateError> {
         let area = expected.cell_area_m2();
-        if self.origin_xz_m != expected.origin_xz_m
+        if self.version != SOURCE_VERSION
+            || expected.version != SOURCE_VERSION
+            || self.support_fingerprint != expected.support_fingerprint
+            || self.origin_xz_m != expected.origin_xz_m
             || self.pitch_m != expected.pitch_m
             || self.samples.len() != expected.samples.len()
             || self.outlets.len() != expected.outlets.len()
@@ -266,11 +361,12 @@ impl RoadSurfaceState {
                     || !(0.0..=1.0).contains(&a.compaction)
                     || !(0.0..=area * f64::from(MAX_RUT_M)).contains(&a.sediment_m3)
             })
-            || self
-                .outlets
-                .iter()
-                .zip(&expected.outlets)
-                .any(|(a, b)| a.inlet != b.inlet || !a.queued_m3.is_finite() || a.queued_m3 < 0.0)
+            || self.outlets.iter().zip(&expected.outlets).any(|(a, b)| {
+                a.outlet != b.outlet
+                    || a.inlet != b.inlet
+                    || !a.queued_m3.is_finite()
+                    || a.queued_m3 < 0.0
+            })
         {
             return Err(RoadStateError::InvalidCheckpoint);
         }
