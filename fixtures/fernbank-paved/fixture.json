@@ -172,6 +172,12 @@
     "fernbank.south-river-mouth.deck",
     "fernbank.coast.east-approach"
   ],
+  "terrain_weathering": {
+    "changed_samples": 10025,
+    "dry_wheel_trace_preserved": true,
+    "max_delta_m": 0.5828518867492676,
+    "source_pitch_m": 1.5
+  },
   "wet": {
     "contacts_by_layer": [
       1277,
