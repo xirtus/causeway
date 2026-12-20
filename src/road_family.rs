@@ -153,6 +153,14 @@ impl RoadFamily {
         }
     }
 
+    pub(crate) fn interchange_dimensions(self) -> Option<(u8, f32, f32, f32)> {
+        if !matches!(self, Self::DividedHighway | Self::Freeway) {
+            return None;
+        }
+        let profile = self.profile();
+        Some((profile.lane_count, profile.lane_width_m, profile.shoulder_m, profile.median_clear_m))
+    }
+
     /// Create ordinary authored RoadSpecs from surveyed XYZ control points.
     /// The current road cooker refits the vertical alignment from the bound terrain.
     /// World points lying on a positive offset follow the existing signed road chart.

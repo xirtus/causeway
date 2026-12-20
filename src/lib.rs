@@ -6,6 +6,7 @@
 
 pub mod bmx;
 pub mod field;
+pub mod interchange;
 pub mod noise;
 pub mod road_family;
 pub mod roads;
