@@ -1,0 +1,121 @@
+{
+  "bmx_replay": {
+    "airborne_ticks": 0,
+    "contacts_by_wheel": [
+      2941,
+      2941
+    ],
+    "course_length_m": 122.00711822509766,
+    "deterministic_repeat": true,
+    "distance_m": 116.83084106445312,
+    "max_lateral_offset_m": 0.4532129764556885,
+    "max_support_error_m": 3.814697265625e-06,
+    "peak_load_n": 915.3418579101562,
+    "peak_speed_mps": 6.330269813537598,
+    "peak_suspension_travel_m": 0.08999480307102203,
+    "rider_work_j": 20.60321044921875,
+    "step_s": 0.008333333767950535,
+    "support_id": "fernbank.basalt-ridge.bmx",
+    "ticks": 2941
+  },
+  "flora": {
+    "grass_tufts": 1317,
+    "grown_ferns": 27,
+    "grown_shrubs": 50,
+    "grown_trees": 22,
+    "reed_clumps": 36,
+    "roots_with_neptune_moisture": 48
+  },
+  "highway": {
+    "deck_abutments": [
+      [
+        -42.275814056396484,
+        5.81896448135376,
+        -190.6941375732422
+      ],
+      [
+        8.494283676147461,
+        5.5375494956970215,
+        -194.55213928222656
+      ]
+    ],
+    "image": "gallery/coastal-highway.webp",
+    "length_m": 153.93882751464844
+  },
+  "host_seed": "5063543852120493643",
+  "neptune": {
+    "budget": {
+      "accepted_m3": 0.003999999724328518,
+      "closure_error_m3": -2.220446049250313e-16,
+      "queued_m3": 2.756714814993008e-10,
+      "rainfall_m3": 1.445999999999999,
+      "stored_downstream_m3": 0.003999999724328518,
+      "stored_upstream_m3": 1.4419999999999993
+    },
+    "cell": [
+      1,
+      1
+    ],
+    "id": "fernbank.west-foothills.reed-ditch",
+    "receiver_xz_m": [
+      -89.95132446289062,
+      -100.04141235351562
+    ],
+    "verge_moisture": 0.2666666507720947
+  },
+  "reaches": [
+    {
+      "elevation_range_m": 4.585315227508545,
+      "family": "freeway",
+      "id": "fernbank.east-coast.freeway",
+      "image": "gallery/freeway.webp",
+      "max_station_grade": 0.0733184814453125,
+      "max_support_error_m": 1.7285346984863281e-06,
+      "metres": 177.80723571777344,
+      "name": "East Coast Freeway",
+      "triangle_count": 40920,
+      "triangle_probes": 96,
+      "vertices": 20853
+    },
+    {
+      "elevation_range_m": 2.6640238761901855,
+      "family": "country",
+      "id": "fernbank.west-foothills.country",
+      "image": "gallery/country-road.webp",
+      "max_station_grade": 0.12178116291761398,
+      "max_support_error_m": 2.384185791015625e-06,
+      "metres": 109.6961669921875,
+      "name": "West Foothills Road",
+      "triangle_count": 25598,
+      "triangle_probes": 88,
+      "vertices": 13287
+    },
+    {
+      "elevation_range_m": 1.3624458312988281,
+      "family": "dirt",
+      "id": "fernbank.redbank.dirt",
+      "image": "gallery/dirt-road.webp",
+      "max_station_grade": 0.164205864071846,
+      "max_support_error_m": 3.337860107421875e-06,
+      "metres": 104.4576644897461,
+      "name": "Redbank Logging Road",
+      "triangle_count": 27499,
+      "triangle_probes": 94,
+      "vertices": 14147
+    },
+    {
+      "elevation_range_m": 3.100872039794922,
+      "family": "bmx",
+      "id": "fernbank.basalt-ridge.bmx",
+      "image": "gallery/bmx-trail.webp",
+      "max_station_grade": 0.24357819557189941,
+      "max_support_error_m": 7.62939453125e-06,
+      "metres": 122.00711822509766,
+      "name": "Basalt Ridge BMX Trail",
+      "triangle_count": 23764,
+      "triangle_probes": 132,
+      "vertices": 12366
+    }
+  ],
+  "schema": "causeway.fernbank-tour/1"
+}

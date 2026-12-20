@@ -18,6 +18,7 @@ use crate::field::{HeightField, MaskField, RoadsideCell, RoadsideField};
 use crate::noise::{NoiseBasis, NoiseConfig, NoiseMode, domain_warp_2d};
 
 pub mod authored;
+pub mod showcase;
 pub mod support;
 pub mod surface_state;
 
@@ -55,6 +56,7 @@ impl Default for RoadNetworkConfig {
 }
 pub mod corridor;
 pub mod crossing;
+pub mod paved;
 
 /// Structural civil-engineering classification along a routed or graded road.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
