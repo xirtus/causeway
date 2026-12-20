@@ -25,6 +25,13 @@ const RAMP_PORTAL: f32 = 122.0;
 const SPAN_HEIGHT: f32 = 6.5;
 const SUPPORT_PITCH: f32 = 1.0;
 const BIN_PITCH: f32 = 6.0;
+const SHOULDER_STEPS: usize = 8;
+const RUMBLE_INNER: f32 = 0.09;
+const RUMBLE_OUTER: f32 = 0.20;
+const RUMBLE_PITCH_M: f32 = 0.75;
+const RUMBLE_DEPTH_M: f32 = 0.017;
+const SHELF_END: f32 = 0.58;
+const LIP_END: f32 = 0.62;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -118,6 +125,21 @@ pub struct SupportHit {
     pub normal: Vec3,
 }
 
+/// Mainline right shoulder dimensions. Lateral dimensions other than the lane
+/// edge are measured outward from the edge, on both carriageways.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct ShoulderProfile {
+    /// Positive local distance from the center of the divided median.
+    pub outer_lane_edge_m: f32,
+    pub total_width_m: f32,
+    pub rumble_center_m: f32,
+    pub rumble_full_depth_m: [f32; 2],
+    pub rumble_depth_m: f32,
+    pub rumble_pitch_m: f32,
+    pub paved_shelf_m: f32,
+    pub pavement_lip_end_m: f32,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Error)]
 pub enum InterchangeError {
     #[error("interchanges require the divided highway or freeway family")]
@@ -135,6 +157,7 @@ pub struct CookedInterchange {
     pub connections: Vec<LaneConnection>,
     /// Lane count on each through carriageway, excluding the auxiliary lane.
     pub through_lanes_per_direction: u8,
+    pub shoulder: ShoulderProfile,
     bins: BTreeMap<[i32; 2], Vec<[usize; 2]>>,
 }
 
@@ -229,6 +252,16 @@ impl CookedInterchange {
             routes: Vec::new(),
             connections,
             through_lanes_per_direction: lanes,
+            shoulder: ShoulderProfile {
+                outer_lane_edge_m: layout.lane_edge(),
+                total_width_m: shoulder,
+                rumble_center_m: (RUMBLE_INNER + RUMBLE_OUTER) * 0.5 * shoulder,
+                rumble_full_depth_m: [RUMBLE_INNER * shoulder, RUMBLE_OUTER * shoulder],
+                rumble_depth_m: RUMBLE_DEPTH_M,
+                rumble_pitch_m: RUMBLE_PITCH_M,
+                paved_shelf_m: SHELF_END * shoulder,
+                pavement_lip_end_m: LIP_END * shoulder,
+            },
         };
         for travel in [Travel::East, Travel::West] {
             result
@@ -330,12 +363,14 @@ impl Layout {
 
     fn main_surface(self, travel: Travel) -> InterchangeSurface {
         let mut surface = surface(travel.main());
+        let pave = |u, q| self.transform(travel.place(u, q, self.main_height(travel, u, q)));
         for (start, end, has_aux) in [
             (-MAIN_END, -RAMP_SEAM, true),
             (-RAMP_SEAM, RAMP_SEAM, false),
             (RAMP_SEAM, MAIN_END, true),
         ] {
             let mut prior = None;
+            let mut shoulder = Vec::new();
             for u in walk(start, end, SUPPORT_PITCH) {
                 let mut row = vec![(self.median, 0.0), (self.median + self.shoulder, 1.0)];
                 for lane in 1..=self.lanes {
@@ -345,24 +380,26 @@ impl Layout {
                 }
                 let aux_width = if has_aux { self.aux(u) } else { 0.0 };
                 let outer = self.lane_edge() + aux_width;
-                row.extend([
-                    (self.lane_edge() + aux_width * 0.5, 1.0),
-                    (outer, 1.0),
-                    (outer + self.main_shoulder(u, has_aux), 0.0),
-                ]);
+                row.extend([(self.lane_edge() + aux_width * 0.5, 1.0), (outer, 1.0)]);
                 let index = append_row(
                     &mut surface,
-                    row.into_iter().map(|(q, weight)| {
-                        (
-                            self.transform(travel.place(u, q, self.main_height(travel, u, q))),
-                            weight,
-                        )
-                    }),
+                    row.into_iter().map(|(q, weight)| (pave(u, q), weight)),
                 );
                 join_row(&mut surface, &mut prior, index);
+                let strength = if has_aux {
+                    smoother((u.abs() - TAPER_EDGE - 1.0) / 12.0)
+                } else {
+                    smoother((RAMP_SEAM - 55.0 - u.abs()) / 14.0)
+                };
+                shoulder.push(ShoulderSection {
+                    station_m: u,
+                    edge: pave(u, outer),
+                    verge: pave(u, outer + self.main_shoulder(u, has_aux)),
+                    strength,
+                });
             }
+            append_shoulder(&mut surface, &shoulder, false);
         }
-        let pave = |u, q| self.transform(travel.place(u, q, self.main_height(travel, u, q)));
         let inner = self.median + self.shoulder;
         line(
             &mut surface,
@@ -491,20 +528,22 @@ impl Layout {
         };
         let pave = |u, q| self.transform(travel.place(u, q, self.ramp_height(travel, u, q)));
         let mut prior = None;
+        let mut shoulder = Vec::new();
         for u in walk(start, end, SUPPORT_PITCH) {
             let q = self.ramp_inner(self.ramp_t(u));
-            let row = [
-                (q, 1.0),
-                (q + 0.5 * self.width, 1.0),
-                (q + self.width, 1.0),
-                (q + self.width + self.shoulder, 0.0),
-            ];
-            let index = append_row(
-                &mut surface,
-                row.into_iter().map(|(q, weight)| (pave(u, q), weight)),
-            );
+            let outer = q + self.width;
+            let row = [q, q + 0.5 * self.width, outer];
+            let index = append_row(&mut surface, row.into_iter().map(|q| (pave(u, q), 1.0)));
             join_row(&mut surface, &mut prior, index);
+            shoulder.push(ShoulderSection {
+                station_m: u,
+                edge: pave(u, outer),
+                verge: pave(u, outer + self.shoulder),
+                strength: smoother((u.abs() - COLLECTOR_HALF - 23.0) / 15.0)
+                    * smoother((RAMP_SEAM - 28.0 - u.abs()) / 20.0),
+            });
         }
+        append_shoulder(&mut surface, &shoulder, false);
         for inner in [true, false] {
             line(
                 &mut surface,
@@ -533,13 +572,23 @@ impl Layout {
         let pave = |z, x| self.transform(Vec3::new(x, collector_height(x, z), z));
         let mut prior = None;
         for z in walk(-CONNECTOR_END, CONNECTOR_END, SUPPORT_PITCH) {
-            let row = [-COLLECTOR_HALF, -3.6, -1.8, 0.0, 1.8, 3.6, COLLECTOR_HALF];
-            let index = append_row(
-                &mut surface,
-                row.into_iter()
-                    .map(|x| (pave(z, x), if x.abs() > 3.7 { 0.0 } else { 1.0 })),
-            );
+            let row = [-3.6, -1.8, 0.0, 1.8, 3.6];
+            let index = append_row(&mut surface, row.into_iter().map(|x| (pave(z, x), 1.0)));
             join_row(&mut surface, &mut prior, index);
+        }
+        for side in [-1.0, 1.0] {
+            let shoulder = walk(-CONNECTOR_END, CONNECTOR_END, SUPPORT_PITCH)
+                .map(|z| ShoulderSection {
+                    station_m: z,
+                    edge: pave(z, side * 3.6),
+                    verge: pave(z, side * COLLECTOR_HALF),
+                    // Keep the elevated span, crossing junctions and tunnel approaches planar.
+                    strength: smoother((z.abs() - 42.0) / 12.0)
+                        * smoother(((z.abs() - RAMP_PORTAL).abs() - 12.0) / 9.0)
+                        * smoother((167.0 - z.abs()) / 12.0),
+                })
+                .collect::<Vec<_>>();
+            append_shoulder(&mut surface, &shoulder, side < 0.0);
         }
         line(
             &mut surface,
@@ -790,6 +839,98 @@ fn surface(id: SupportId) -> InterchangeSurface {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ShoulderSection {
+    station_m: f32,
+    edge: Vec3,
+    verge: Vec3,
+    strength: f32,
+}
+
+fn append_shoulder(
+    surface: &mut InterchangeSurface,
+    sections: &[ShoulderSection],
+    verge_first: bool,
+) {
+    let mut previous = None;
+    let mut previous_detail = false;
+    for [start, end] in sections.array_windows() {
+        let detailed = start.strength > 0.0 || end.strength > 0.0;
+        if previous.is_none() || previous_detail != detailed {
+            previous = Some(append_shoulder_row(surface, *start, detailed, verge_first));
+        }
+        let count = if detailed { SHOULDER_STEPS } else { 1 };
+        for step in 1..=count {
+            let row = if step == count {
+                *end
+            } else {
+                let t = step as f32 / count as f32;
+                ShoulderSection {
+                    station_m: start.station_m + t * (end.station_m - start.station_m),
+                    edge: start.edge.lerp(end.edge, t),
+                    verge: start.verge.lerp(end.verge, t),
+                    strength: start.strength + t * (end.strength - start.strength),
+                }
+            };
+            let index = append_shoulder_row(surface, row, detailed, verge_first);
+            join_row(surface, &mut previous, index);
+        }
+        previous_detail = detailed;
+    }
+}
+
+fn append_shoulder_row(
+    surface: &mut InterchangeSurface,
+    row: ShoulderSection,
+    detailed: bool,
+    verge_first: bool,
+) -> [usize; 2] {
+    const RUMBLE_START: f32 = 0.055;
+    const RUMBLE_END: f32 = 0.24;
+    let columns: &[f32] = if detailed {
+        &[
+            0.0,
+            RUMBLE_START,
+            RUMBLE_INNER,
+            RUMBLE_OUTER,
+            RUMBLE_END,
+            SHELF_END,
+            LIP_END,
+            0.76,
+            1.0,
+        ]
+    } else {
+        &[0.0, 1.0]
+    };
+    let width = row.edge.xz().distance(row.verge.xz());
+    let station = row.station_m;
+    let phase = std::f32::consts::TAU * (station.rem_euclid(RUMBLE_PITCH_M) / RUMBLE_PITCH_M);
+    let groove = RUMBLE_DEPTH_M * (0.5 + 0.5 * phase.cos()).powi(3);
+    append_row(
+        surface,
+        (0..columns.len()).map(|index| {
+            let fraction = if verge_first {
+                columns[columns.len() - index - 1]
+            } else {
+                columns[index]
+            };
+            let mut point = row.edge.lerp(row.verge, fraction);
+            let rumble_mask = smoother((fraction - RUMBLE_START) / (RUMBLE_INNER - RUMBLE_START))
+                * smoother((RUMBLE_END - fraction) / (RUMBLE_END - RUMBLE_OUTER));
+            let lip = 0.042 * smoother((fraction - SHELF_END) / (LIP_END - SHELF_END));
+            let camber = width * (0.023 * fraction + 0.048 * (fraction - LIP_END).max(0.0));
+            let roughness = smoother((fraction - LIP_END) / 0.14)
+                * (0.017 * (station * 3.17 + fraction * 12.3).sin()
+                    + 0.012 * (station * 10.1 - fraction * 31.7).sin());
+            point.y += row.strength * (roughness - camber - lip - rumble_mask * groove);
+            let paved = 1.0 - smoother((fraction - SHELF_END) / (0.76 - SHELF_END));
+            let legacy_weight = 1.0 - fraction;
+            let weight = legacy_weight + row.strength * (paved - legacy_weight);
+            (point, weight)
+        }),
+    )
+}
+
 fn append_row(
     surface: &mut InterchangeSurface,
     row: impl IntoIterator<Item = (Vec3, f32)>,
@@ -1012,6 +1153,46 @@ mod tests {
                 assert_eq!(sample.id, point.support);
                 assert!(sample.position_m.distance(point.position_m) < 0.00001);
             }
+        }
+    }
+
+    #[test]
+    fn wheel_path_resolves_rumble_and_lip_outside_the_edge_line() {
+        for family in [RoadFamily::DividedHighway, RoadFamily::Freeway] {
+            let road = cook(family, Vec3::ZERO, 0.0);
+            let profile = road.shoulder;
+            let (_, _, _, median) = family.interchange_dimensions().unwrap();
+            let residual = |station: f32, offset: f32| {
+                let q = profile.outer_lane_edge_m + offset;
+                let support = road.sample_below(Vec2::new(station, -q), 2.0).unwrap();
+                assert_eq!(support.id, SupportId::Eastbound);
+                let crown = 0.34 * (station / 190.0).sin() - (q - median * 0.5) * 0.022;
+                support.position_m.y - crown
+            };
+            let groove_station = 120.0;
+            let crest_station = groove_station + profile.rumble_pitch_m * 0.5;
+            for station in [groove_station, crest_station] {
+                assert!(residual(station, -EDGE_PAINT_INSET).abs() < 0.0001);
+                assert!(residual(station, -0.9).abs() < 0.0001);
+            }
+            for offset in [
+                profile.rumble_full_depth_m[0],
+                profile.rumble_center_m,
+                profile.rumble_full_depth_m[1],
+            ] {
+                let depth = residual(crest_station, offset) - residual(groove_station, offset);
+                assert!((depth - profile.rumble_depth_m).abs() < 0.0002, "{depth}");
+            }
+            assert!(
+                residual(crest_station, profile.paved_shelf_m)
+                    - residual(crest_station, profile.pavement_lip_end_m)
+                    > 0.04
+            );
+            assert!(residual(crest_station, profile.total_width_m) < -0.08);
+            assert!(
+                residual(RAMP_SEAM - 24.0, profile.rumble_center_m).abs() < 0.0001,
+                "shoulder should return to the original surface before the junction"
+            );
         }
     }
 
