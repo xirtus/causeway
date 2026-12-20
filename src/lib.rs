@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bmx;
 pub mod field;
 pub mod noise;
 pub mod roads;

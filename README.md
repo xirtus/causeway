@@ -33,6 +33,10 @@ Foreplay supplies scene commands, rendering and tire integration. Game hosts can
 
 The [paved-road plan](docs/paved-road-plan.md) starts with a coastal two-lane road and its bridge approach, then adds a town street and a divided highway with a freeway ramp. It carries the lessons from Timber Camp into crowned and banked pavement, repaired asphalt and concrete, raised lane reflectors, shoulder rumble strips, curb drainage and verges. Potholes, speed humps and retained water have distinct roles in the design and get their own wheel-contact and visual checks.
 
+## BMX singletrack
+
+Generate a terrain-bound dirt trail with optional rollers, diagonal dips, and outside berms. Start with the [BMX profile and terrain-routing guide](docs/bmx-singletrack.md).
+
 ## License
 
 Causeway is licensed under the [Mozilla Public License 2.0](LICENSE). It was extracted from [Foreplay](https://github.com/xirtus/Foreplay).

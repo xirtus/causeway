@@ -25,6 +25,11 @@ pub fn cook_bound_t_junction(
     branch: &RoadSpec,
     junction: AtGradeTJunction,
 ) -> Result<AuthoredRoadNetwork, AuthoredRoadError> {
+    if through.bmx.is_some() {
+        return Err(AuthoredRoadError::InvalidJunction(
+            "an active BMX tread cannot serve as the through route of a road junction",
+        ));
+    }
     let source = bound_heightfield(terrain)?;
     let point = Vec2::from_array(junction.position_xz_m);
     if !point.is_finite() || !junction.pinned_height_m.is_finite() {

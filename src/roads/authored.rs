@@ -4,9 +4,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+mod bmx_route;
 mod junction;
+pub use bmx_route::suggest_bmx_route;
 pub use junction::{AtGradeTJunction, cook_bound_t_junction};
 
+use crate::bmx::{BmxSection, BmxTrailProfile};
 use crate::schema::{RoadEdgeStyle, RoadMaterial, RoadSpec, RoadTerrain};
 use bevy_math::Vec2;
 use serde::Serialize;
@@ -381,7 +384,12 @@ pub fn cook_bound_network(
                 cell: conflict.cell,
             });
         }
-        outputs.push(generate_authored_roadside(&road, spec.seed));
+        let mut ecology = generate_authored_roadside(&road, spec.seed);
+        if spec.bmx.is_some() {
+            ecology.furniture.clear();
+            ecology.decal_anchors.clear();
+        }
+        outputs.push(ecology);
         centerlines.push(road.centerline);
         for patch in road.patches {
             let [x, z] = patch.cell;
@@ -557,7 +565,14 @@ pub fn cook_authored_road(
                 );
                 let station = project(&centerline, &segments, point)
                     .ok_or(AuthoredRoadError::InvalidTerrain)?;
-                let (height, masks) = shaped_height(station, style, profile, original, seed_phase);
+                let (height, masks) = shaped_height(
+                    station,
+                    style,
+                    profile,
+                    original,
+                    seed_phase,
+                    spec.bmx.map(|bmx| (bmx, centerline.total_length)),
+                );
                 if !height.is_finite() {
                     return Err(AuthoredRoadError::InvalidTerrain);
                 }
@@ -687,6 +702,8 @@ struct ProjectedStation {
     beyond_m: f32,
     elevation: f32,
     bank_rad: f32,
+    curvature: f32,
+    grade: f32,
 }
 
 fn project(road: &GradedRoadPolyline, indices: &[usize], point: Vec2) -> Option<ProjectedStation> {
@@ -724,6 +741,8 @@ fn project(road: &GradedRoadPolyline, indices: &[usize], point: Vec2) -> Option<
             beyond_m: beyond_m.max(0.0),
             elevation: lerp(a.elevation, b.elevation),
             bank_rad: lerp(a.superelevation_rad, b.superelevation_rad),
+            curvature: lerp(a.curvature, b.curvature),
+            grade: lerp(a.grade, b.grade),
         });
     }
     closest
@@ -735,6 +754,7 @@ fn shaped_height(
     profile: RoadWidthProfile,
     terrain_y: f32,
     seed_phase: u32,
+    bmx: Option<(BmxTrailProfile, f32)>,
 ) -> (f32, Option<RoadsideCell>) {
     let d = station.lateral_m;
     let abs_d = d.abs();
@@ -751,7 +771,21 @@ fn shaped_height(
     let roadbase = station.elevation + profile.crown_height * (1.0 - cross * cross)
         - d.clamp(-width, width) * libm::tanf(station.bank_rad)
         - 0.05 * (abs_d - width).clamp(0.0, style.shoulder_m);
-    let center = center_relief(station.arc_m, d, style, seed_phase);
+    let center = if let Some((bmx, length_m)) = bmx {
+        bmx.relief_m(
+            BmxSection {
+                station_m: station.arc_m,
+                length_m,
+                lateral_m: d,
+                half_width_m: width,
+                curvature: station.curvature,
+                grade: station.grade,
+            },
+            seed_phase,
+        ) - section.wheel_relief_m
+    } else {
+        center_relief(station.arc_m, d, style, seed_phase)
+    };
     let height = terrain_y + (roadbase + section.relief_m + center - terrain_y) * weight;
     let zone_blend = if abs_d <= width {
         0.1 * cross
