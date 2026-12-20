@@ -785,6 +785,7 @@ fn shaped_height(
         ) - section.wheel_relief_m
     } else {
         center_relief(station.arc_m, d, style, seed_phase)
+            + style.paved_relief_m(station.arc_m, d, width, seed_phase)
     };
     let height = terrain_y + (roadbase + section.relief_m + center - terrain_y) * weight;
     let zone_blend = if abs_d <= width {
