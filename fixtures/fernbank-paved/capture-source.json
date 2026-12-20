@@ -1,0 +1,10 @@
+{
+  "adapter": "Apple M5",
+  "backend": "Metal",
+  "resolution": [
+    1920,
+    1080
+  ],
+  "vehicle": "RainGame 601: rain-601-assemblies.glb",
+  "vehicle_triangles": 61548
+}
