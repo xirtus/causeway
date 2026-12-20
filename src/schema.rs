@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Host-independent authored road and crossing data.
 
+pub use crate::bmx::BmxTrailProfile;
 use serde::{Deserialize, Serialize};
 
 /// Maximum control points in one corridor.
@@ -179,6 +180,8 @@ pub struct RoadSpec {
     pub shoulder_m: f32,
     pub apron_m: f32,
     pub seed: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bmx: Option<BmxTrailProfile>,
 }
 
 impl Default for RoadSpec {
@@ -191,12 +194,19 @@ impl Default for RoadSpec {
             shoulder_m: 0.75,
             apron_m: 5.5,
             seed: 0,
+            bmx: None,
         }
     }
 }
 
 impl RoadSpec {
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(bmx) = self.bmx {
+            bmx.validate()?;
+            if self.material != RoadMaterial::Dirt || self.half_width_m > 2.0 {
+                return Err("BMX singletrack requires dirt and a half-width of at most 2 m".into());
+            }
+        }
         if !(2..=MAX_ROAD_POINTS).contains(&self.points_m.len()) {
             return Err(format!("road requires 2–{MAX_ROAD_POINTS} control points"));
         }
